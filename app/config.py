@@ -17,11 +17,11 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     # ─── LLM Providers ───────────────────
-    kopi_key: str = "kp-567e2ab4705d4a0a8e76e84e7df0e3a8"
+    kopi_key: str = "kopi-698d9cf3731cca753891580458e84dae33442c6735267369"
     kopi_base: str = "https://kopiaiagent.com/v1"
-    KOPI_API_KEY: str = "kp-567e2ab4705d4a0a8e76e84e7df0e3a8"
+    KOPI_API_KEY: str = "kopi-698d9cf3731cca753891580458e84dae33442c6735267369"
     KOPI_BASE_URL: str = "https://kopiaiagent.com/v1"
-    KOPI_MODEL: str = "deepseek-v4-pro"
+    KOPI_MODEL: str = "kopi-o"
     openai_api_key: str = ""
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o"

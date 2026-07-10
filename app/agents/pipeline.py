@@ -66,7 +66,7 @@ Respond in JSON:
     result = await llm_json([
         {"role": "system", "content": "You are a professional bull-case equity analyst. Be specific and data-driven. Return only JSON."},
         {"role": "user", "content": prompt},
-    ], max_tokens=800)
+    ], max_tokens=4000)
 
     return result if result else {"thesis": "Unable to generate bull case.", "catalysts": [], "price_target": data.get("price")}
 
@@ -91,7 +91,7 @@ Respond in JSON:
     result = await llm_json([
         {"role": "system", "content": "You are a professional bear-case equity analyst. Be specific and data-driven. Return only JSON."},
         {"role": "user", "content": prompt},
-    ], max_tokens=800)
+    ], max_tokens=4000)
 
     return result if result else {"thesis": "Unable to generate bear case.", "risks": []}
 
@@ -127,7 +127,7 @@ Respond in JSON:
     result = await llm_json([
         {"role": "system", "content": "You are a quantitative risk manager. Return only JSON."},
         {"role": "user", "content": prompt},
-    ], max_tokens=600)
+    ], max_tokens=4000)
 
     return result if result else {"overall_risk": "MODERATE"}
 
@@ -210,7 +210,7 @@ Respond in JSON:
     result = await llm_json([
         {"role": "system", "content": "You are a senior portfolio manager giving the final verdict. Be decisive. Return only JSON."},
         {"role": "user", "content": prompt},
-    ], max_tokens=800)
+    ], max_tokens=4000)
 
     _comp = _score_attr(scores, "overall", _score_attr(scores, "composite", 50))
     _vdt = _score_attr(scores, "verdict", "HOLD")

@@ -279,6 +279,7 @@ class LLMRouter:
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
+            "Accept-Encoding": "identity",
         }
         payload: dict[str, Any] = {
             "model": model,
@@ -298,7 +299,11 @@ class LLMRouter:
             latency = (time.monotonic() - start) * 1000
             if r.status_code == 200:
                 data = r.json()
-                content = data["choices"][0]["message"]["content"]
+                msg = data["choices"][0]["message"]
+                content = msg.get("content") or ""
+                # Handle reasoning models (kopi-o) where content may be empty
+                if not content and msg.get("reasoning_content"):
+                    content = msg["reasoning_content"]
                 tokens = data.get("usage", {}).get("total_tokens")
                 return LLMResponse(
                     content=content,
