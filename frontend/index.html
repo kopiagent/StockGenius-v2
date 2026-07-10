@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KOPI AI · Stock Genius</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{--bg:#FAF6F0;--card:#fff;--primary:#6F4E37;--pd:#5a3e1b;--accent:#C9A84C;--al:#DDB96B;--text:#2C1810;--muted:#8B7D70;--border:#E8E0D5;--green:#2E7D32;--red:#C62828;--gl:#E8F5E9;--rl:#FFEBEE;--shadow:0 1px 8px rgba(111,78,55,.06);--sh2:0 4px 20px rgba(111,78,55,.1)}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--text);line-height:1.6}
+a{color:var(--accent);text-decoration:none}
+
+/* Header */
+.topbar{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;background:var(--card);border-bottom:1px solid var(--border);box-shadow:var(--shadow);position:sticky;top:0;z-index:100}
+.topbar .brand{display:flex;align-items:center;gap:12px}
+.topbar .logo{width:40px;height:40px;border-radius:10px;background:linear-gradient(135deg,var(--primary),var(--accent));display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:18px}
+.topbar h1{font-size:20px;font-weight:700;color:var(--primary)}
+.topbar .sub{font-size:12px;color:var(--muted)}
+.topbar nav{display:flex;gap:8px}
+.topbar nav button{padding:8px 16px;border:1px solid var(--border);background:var(--bg);border-radius:8px;cursor:pointer;font-size:14px;color:var(--pd);transition:.2s;font-weight:500}
+.topbar nav button.active,.topbar nav button:hover{background:var(--primary);color:#fff;border-color:var(--primary)}
+
+/* Main */
+main{max-width:1200px;margin:0 auto;padding:20px}
+
+/* Search */
+.search-panel{text-align:center;padding:40px 20px}
+.search-panel h2{font-size:28px;font-weight:700;color:var(--primary);margin-bottom:8px}
+.search-panel p{color:var(--muted);margin-bottom:24px;font-size:15px}
+.search-box{display:flex;gap:8px;max-width:600px;margin:0 auto}
+.search-box input{flex:1;padding:14px 20px;border:2px solid var(--border);border-radius:12px;font-size:16px;outline:none;transition:.2s;background:var(--card)}
+.search-box input:focus{border-color:var(--accent)}
+.search-box button{padding:14px 28px;background:var(--primary);color:#fff;border:none;border-radius:12px;cursor:pointer;font-weight:600;font-size:16px;transition:.2s}
+.search-box button:hover{background:var(--pd)}
+.suggestions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px}
+.chip{padding:6px 14px;background:var(--card);border:1px solid var(--border);border-radius:20px;font-size:13px;cursor:pointer;transition:.2s}
+.chip:hover{background:var(--primary);color:#fff;border-color:var(--primary)}
+
+/* Breakout Section */
+.breakout-section{margin-bottom:30px}
+.section-title{display:flex;align-items:center;gap:8px;margin-bottom:16px}
+.section-title h3{font-size:18px;font-weight:700;color:var(--primary)}
+.section-title .badge{padding:2px 10px;background:var(--green);color:#fff;border-radius:12px;font-size:11px;font-weight:600}
+.breakout-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.bo-card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;cursor:pointer;transition:.2s;position:relative;overflow:hidden}
+.bo-card:hover{box-shadow:var(--sh2);transform:translateY(-2px)}
+.bo-card .bo-signal{position:absolute;top:12px;right:12px;font-size:11px;padding:2px 8px;border-radius:10px;font-weight:600}
+.bo-card .bo-signal.strong{background:var(--gl);color:var(--green)}
+.bo-card .bo-signal.normal{background:#FFF3E0;color:#E65100}
+.bo-card .bo-signal.weak{background:var(--rl);color:var(--red)}
+.bo-card .bo-header{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
+.bo-card .bo-symbol{font-size:18px;font-weight:700;color:var(--text)}
+.bo-card .bo-cn{font-size:13px;color:var(--muted)}
+.bo-card .bo-price{font-size:24px;font-weight:700;color:var(--green)}
+.bo-card .bo-change{font-size:14px;color:var(--green);font-weight:600}
+.bo-card .bo-meta{display:flex;gap:16px;margin-top:8px;font-size:12px;color:var(--muted)}
+.bo-card .bo-meta span strong{color:var(--text)}
+
+/* Stock Grid */
+.stock-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-bottom:30px}
+.stock-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px;cursor:pointer;transition:.2s}
+.stock-card:hover{box-shadow:var(--sh2);border-color:var(--accent)}
+.stock-card strong{display:block;font-size:16px;color:var(--text)}
+.stock-card span{display:block;font-size:12px;color:var(--muted)}
+
+/* Detail */
+.detail{display:none}
+.detail.active{display:block}
+.detail-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;flex-wrap:wrap;gap:16px}
+.price-card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 24px;text-align:right}
+.price-card .price{font-size:32px;font-weight:700;color:var(--text)}
+.price-card .change{font-size:16px;font-weight:600}
+.price-card .change.up{color:var(--green)}
+.price-card .change.down{color:var(--red)}
+.detail-columns{display:grid;grid-template-columns:1fr 380px;gap:20px;margin-bottom:20px}
+@media(max-width:768px){.detail-columns{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px}
+.panel-title{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.panel-title h3{font-size:15px;font-weight:600;color:var(--primary)}
+.panel-title span{font-size:12px;color:var(--muted)}
+#klineChart{height:320px}
+#radarChart{height:220px;max-height:220px}
+.score-strip{display:flex;gap:12px;margin-bottom:20px;flex-wrap:wrap}
+.score-item{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px 20px;flex:1;min-width:120px}
+.score-item span{display:block;font-size:12px;color:var(--muted)}
+.score-item strong{font-size:20px;font-weight:700;color:var(--primary)}
+.analysis-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
+.metric-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
+.metric-card h3{font-size:14px;font-weight:600;color:var(--primary);margin-bottom:10px;display:flex;justify-content:space-between}
+.metric-card h3 small{color:var(--accent);font-size:13px}
+.metric-row{display:flex;justify-content:space-between;padding:4px 0;font-size:13px}
+.metric-row span{color:var(--muted)}
+.metric-row strong{color:var(--text)}
+.news-list{max-height:300px;overflow-y:auto}
+.news-item{display:block;padding:10px 0;border-bottom:1px solid var(--border);font-size:13px}
+.news-item:hover{color:var(--accent)}
+.news-item strong{display:block;margin-bottom:2px}
+.news-item span{color:var(--muted);font-size:11px}
+.empty{padding:20px;text-align:center;color:var(--muted)}
+.ghost{padding:8px 16px;border:1px solid var(--border);background:var(--bg);border-radius:8px;cursor:pointer;font-size:14px;color:var(--pd)}
+.status{font-size:12px;color:var(--muted)}
+
+/* ═══ Mobile Responsive ═══ */
+@media(max-width:768px){
+  .topbar{padding:10px 12px;flex-wrap:wrap;gap:8px}
+  .topbar .brand{gap:8px}
+  .topbar .logo{width:32px;height:32px;font-size:15px;border-radius:8px}
+  .topbar h1{font-size:15px}
+  .topbar .sub{font-size:10px}
+  .topbar nav button{padding:6px 10px;font-size:12px}
+
+  main{padding:12px}
+
+  .search-panel{padding:20px 8px}
+  .search-panel h2{font-size:20px}
+  .search-panel p{font-size:13px;margin-bottom:14px}
+  .search-box{flex-direction:row}
+  .search-box input{padding:12px 14px;font-size:15px}
+  .search-box button{padding:12px 18px;font-size:14px}
+
+  .section-title{flex-wrap:wrap;gap:6px}
+  .section-title h3{font-size:15px}
+
+  .breakout-grid{grid-template-columns:1fr;gap:10px}
+  .bo-card{padding:12px}
+  .bo-card .bo-symbol{font-size:16px}
+  .bo-card .bo-price{font-size:20px}
+  .bo-card .bo-meta{flex-wrap:wrap;gap:8px;font-size:11px}
+  .bo-card .bo-signal{font-size:10px;padding:2px 6px;top:8px;right:8px}
+
+  .stock-grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+  .stock-card{padding:10px}
+  .stock-card strong{font-size:14px}
+  .stock-card span{font-size:11px}
+
+  .detail-head{flex-direction:column;gap:10px}
+  .price-card{text-align:left;padding:12px 16px}
+  .price-card .price{font-size:26px}
+
+  .score-strip{gap:8px}
+  .score-item{padding:10px 12px;min-width:90px}
+  .score-item strong{font-size:16px}
+  .score-item span{font-size:11px}
+
+  .detail-columns{grid-template-columns:1fr;gap:12px}
+  .panel{padding:12px}
+  #klineChart{height:240px}
+  #radarChart{height:180px;max-height:180px}
+
+  .analysis-grid{grid-template-columns:1fr;gap:10px}
+  .metric-card{padding:12px}
+
+  .chip{font-size:12px;padding:5px 10px}
+  .ghost{font-size:13px;padding:6px 12px}
+}
+
+@media(max-width:380px){
+  .topbar{flex-direction:column;align-items:flex-start}
+  .topbar nav{width:100%;justify-content:center}
+  .search-box button{padding:12px 14px}
+  .score-strip{flex-direction:column}
+  .score-item{min-width:auto}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">K</div>
+    <div>
+      <h1>KOPI AI Stock Genius</h1>
+      <p class="sub">全美股 · 突变检测 · 六维分析</p>
+    </div>
+  </div>
+  <nav>
+    <button id="navBreakouts" class="active">🔥 突变检测</button>
+    <button id="navAll">📈 全美股</button>
+  </nav>
+</header>
+
+<main>
+  <!-- Search -->
+  <section class="search-panel">
+    <h2>搜索全美股</h2>
+    <p>输入代码或公司名，支持12,000+只美股</p>
+    <div class="search-box">
+      <input id="searchInput" type="search" placeholder="例如：AAPL / Apple / 蔚来" autocomplete="off">
+      <button id="searchButton">搜索</button>
+    </div>
+    <div class="suggestions" id="suggestions"></div>
+  </section>
+
+  <!-- Breakout Section -->
+  <section class="breakout-section" id="breakoutSection">
+    <div class="section-title">
+      <h3>今日突变股票</h3>
+      <span class="badge" id="breakoutCount">加载中</span>
+      <span class="status" id="breakoutStatus"></span>
+    </div>
+    <div class="breakout-grid" id="breakoutGrid"></div>
+  </section>
+
+  <!-- Stock Grid -->
+  <section id="stockSection" style="display:none">
+    <div class="section-title">
+      <h3>热门美股</h3>
+      <span class="status" id="stockStatus"></span>
+    </div>
+    <div class="stock-grid" id="stockGrid"></div>
+  </section>
+
+  <!-- Detail -->
+  <section class="detail" id="detail">
+    <div class="detail-head">
+      <div>
+        <button class="ghost" id="backButton">← 返回</button>
+        <h2 id="stockTitle">--</h2>
+        <p id="stockMeta" style="color:var(--muted);font-size:14px">--</p>
+      </div>
+      <div class="price-card">
+        <span class="price" id="price">--</span>
+        <strong class="change" id="change">--</strong>
+      </div>
+    </div>
+    <div class="score-strip">
+      <div class="score-item"><span>综合评分</span><strong id="overallScore">--</strong></div>
+      <div class="score-item"><span>投资建议</span><strong id="recommendation">--</strong></div>
+      <div class="score-item"><span>市值</span><strong id="marketCap">--</strong></div>
+    </div>
+    <div class="detail-columns">
+      <div>
+        <div class="panel">
+          <div class="panel-title"><h3>K线图</h3><span>近一年</span></div>
+          <div id="klineChart"></div>
+        </div>
+      </div>
+      <div>
+        <div class="panel">
+          <div class="panel-title"><h3>六维度雷达图</h3><span>0-100分</span></div>
+          <div style="height:220px"><canvas id="radarChart"></canvas></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title"><h3>近期新闻</h3></div>
+          <div id="newsList" class="news-list"></div>
+        </div>
+      </div>
+    </div>
+    <div class="analysis-grid" id="analysisGrid"></div>
+  </section>
+</main>
+
+<script>
+const API='/stock-api';
+const $=id=>document.getElementById(id);
+const state={breakouts:[],stocks:[],radar:null,kline:null,view:'breakouts'};
+const fmt=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
+
+function fmtMC(v){if(!v)return'N/A';if(v>1e12)return'$'+(v/1e12).toFixed(2)+'T';if(v>1e9)return'$'+(v/1e9).toFixed(1)+'B';if(v>1e6)return'$'+(v/1e6).toFixed(0)+'M';return'$'+v}
+
+// ══════ Nav ══════
+$('navBreakouts').onclick=()=>switchView('breakouts');
+$('navAll').onclick=()=>switchView('all');
+function switchView(v){
+  state.view=v;
+  $('navBreakouts').className=v==='breakouts'?'active':'';
+  $('navAll').className=v==='all'?'active':'';
+  $('breakoutSection').style.display=v==='breakouts'?'block':'none';
+  $('stockSection').style.display=v==='all'?'block':'none';
+  $('detail').classList.remove('active');
+  if(v==='all'&&!state.stocks.length)loadStocks();
+}
+
+// ══════ Search ══════
+$('searchButton').onclick=()=>runSearch();
+$('searchInput').addEventListener('input',()=>{clearTimeout(window._t);window._t=setTimeout(runSearch,200)});
+$('searchInput').addEventListener('keydown',e=>{if(e.key==='Enter')runSearch(true)});
+
+async function runSearch(open){
+  const q=$('searchInput').value.trim();if(!q)return;
+  try{
+    const r=await fetch(`${API}/api/search?q=${encodeURIComponent(q)}`);
+    const d=await r.json();
+    $('suggestions').innerHTML=d.results.slice(0,15).map(s=>
+      `<button class="chip" onclick="loadStock('${s.symbol}')">${s.symbol}${s.cn?' · '+s.cn:''}</button>`
+    ).join('');
+    if(open&&d.results.length)loadStock(d.results[0].symbol);
+  }catch(e){console.error(e)}
+}
+
+// ══════ Breakouts ══════
+async function loadBreakouts(){
+  $('breakoutStatus').textContent='扫描中...';
+  try{
+    const r=await fetch(`${API}/api/breakouts?limit=20`);
+    const d=await r.json();
+    state.breakouts=d.breakouts||[];
+    $('breakoutCount').textContent=d.count+'只';
+    $('breakoutStatus').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN');
+    renderBreakouts();
+  }catch(e){$('breakoutStatus').textContent='加载失败'}
+}
+
+function renderBreakouts(){
+  $('breakoutGrid').innerHTML=state.breakouts.map(b=>{
+    const cls=b.quality==='strong'?'strong':b.quality==='weak'?'weak':'normal';
+    return `<div class="bo-card" onclick="loadStock('${b.symbol}')">
+      <div class="bo-signal ${cls}">${b.signal}</div>
+      <div class="bo-header">
+        <span class="bo-symbol">${b.symbol}</span>
+        ${b.cn?`<span class="bo-cn">${b.cn}</span>`:''}
+      </div>
+      <div class="bo-price">$${fmt.format(b.price)}</div>
+      <div class="bo-change">+${b.change_pct}%</div>
+      <div class="bo-meta">
+        <span>量比 <strong>${b.relative_volume}x</strong></span>
+        <span>市值 <strong>${b.market_cap_text||fmtMC(b.market_cap)}</strong></span>
+        <span>${b.sector||''}</span>
+      </div>
+    </div>`;
+  }).join('')||'<div class="empty">暂无突变信号</div>';
+}
+
+// ══════ Stocks ══════
+async function loadStocks(){
+  $('stockStatus').textContent='加载中...';
+  try{
+    const r=await fetch(`${API}/api/stocks?limit=200`);
+    const d=await r.json();
+    state.stocks=d.results;
+    $('stockStatus').textContent=d.count+'只美股';
+    renderStocks();
+  }catch(e){$('stockStatus').textContent='加载失败'}
+}
+
+function renderStocks(){
+  $('stockGrid').innerHTML=state.stocks.slice(0,100).map(s=>
+    `<div class="stock-card" onclick="loadStock('${s.symbol}')">
+      <strong>${s.symbol}</strong>
+      <span>${s.cn||s.name}</span>
+    </div>`
+  ).join('');
+}
+
+// ══════ Detail ══════
+$('backButton').onclick=()=>{
+  $('detail').classList.remove('active');
+  $('breakoutSection').style.display=state.view==='breakouts'?'block':'none';
+  $('stockSection').style.display=state.view==='all'?'block':'none';
+};
+
+async function loadStock(sym){
+  $('detail').classList.add('active');
+  $('breakoutSection').style.display='none';
+  $('stockSection').style.display='none';
+  $('analysisGrid').innerHTML='<div class="empty">加载中...</div>';
+  try{
+    const[sR,aR]=await Promise.all([
+      fetch(`${API}/api/v1/${encodeURIComponent(sym)}`),
+      fetch(`${API}/api/analysis/${encodeURIComponent(sym)}`)
+    ]);
+    const stock=await sR.json(),analysis=await aR.json();
+    renderDetail(stock,analysis);
+  }catch(e){$('analysisGrid').innerHTML='<div class="empty">加载失败</div>'}
+}
+
+function renderDetail(stock,analysis){
+  $('stockTitle').textContent=`${stock.symbol} · ${stock.name||stock.cn||''}`;
+  $('stockMeta').textContent=`${stock.exchange||''} · ${stock.sector||''} · ${stock.industry||''}`;
+  $('price').textContent=`$${fmt.format(stock.price||0)}`;
+  const chg=stock.change_pct||0;
+  $('change').textContent=`${chg>0?'+':''}${chg.toFixed(2)}%`;
+  $('change').className='change '+(chg>=0?'up':'down');
+  $('overallScore').textContent=analysis.scores?.['综合评分']||'--';
+  $('recommendation').textContent=analysis.recommendation||'--';
+  $('marketCap').textContent=stock.market_cap_text||fmtMC(stock.market_cap);
+  renderKline(stock.candles||[]);
+  renderRadar(analysis.scores||{});
+  renderAnalysis(analysis.dimensions||{});
+  $('newsList').innerHTML='<div class="empty">暂无新闻</div>';
+}
+
+function renderKline(candles){
+  const c=$('klineChart');c.innerHTML='';
+  state.kline=LightweightCharts.createChart(c,{
+    width:c.clientWidth,height:320,
+    layout:{background:{color:'#fffdf9'},textColor:'#5a3e1b'},
+    grid:{vertLines:{color:'#f0e5d5'},horzLines:{color:'#f0e5d5'}},
+    rightPriceScale:{borderColor:'#eadcc8'},timeScale:{borderColor:'#eadcc8'}
+  });
+  const s=state.kline.addCandlestickSeries({upColor:'#2E7D32',downColor:'#C62828',borderVisible:false});
+  s.setData(candles.filter(c=>c.o&&c.h&&c.l&&c.c).map(c=>{
+    let t=c.t;
+    if(t.includes('/')){const[y,m,d]=t.split('/');t=y&&y.length===4?y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0'):'2025-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')}
+    return{time:t,open:c.o,high:c.h,low:c.l,close:c.c}
+  }));
+  state.kline.timeScale().fitContent();
+}
+
+function renderRadar(scores){
+  const ctx=$('radarChart');
+  if(state.radar)state.radar.destroy();
+  const labels=Object.keys(scores);
+  state.radar=new Chart(ctx,{type:'radar',data:{labels,datasets:[{
+    label:'评分',data:labels.map(l=>scores[l]),fill:true,
+    backgroundColor:'rgba(201,169,76,0.25)',borderColor:'#c9a96e',pointBackgroundColor:'#5a3e1b'
+  }]},
+  options:{responsive:true,maintainAspectRatio:false,
+    scales:{r:{min:0,max:100,ticks:{stepSize:20,color:'#7b6a58'},grid:{color:'#eadcc8'},angleLines:{color:'#eadcc8'},pointLabels:{color:'#5a3e1b',font:{size:12}}}},
+    plugins:{legend:{display:false}}
+  }});
+}
+
+function renderAnalysis(dims){
+  const order=['price_trend','valuation','earnings','momentum','news','overall'];
+  $('analysisGrid').innerHTML=order.map(key=>{
+    const item=dims[key];if(!item)return'';
+    const rows=Object.entries(item.items||{}).map(([l,v])=>
+      `<div class="metric-row"><span>${l}</span><strong>${v??'暂无'}</strong></div>`
+    ).join('');
+    return `<div class="metric-card"><h3>${item.title}<small>${item.score??'--'}分</small></h3>${rows}</div>`;
+  }).join('');
+}
+
+// ══════ Init ══════
+loadBreakouts();
+setInterval(loadBreakouts,300000); // refresh every 5min
+</script>
+</body>
+</html>
