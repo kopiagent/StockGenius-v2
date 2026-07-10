@@ -14,11 +14,10 @@ Dimensions:
   8. Institution  — insider trading, institutional flows
 """
 from __future__ import annotations
-
 import logging
 import math
+from datetime import datetime, timezone
 from typing import Any, Optional
-
 import numpy as np
 
 from app.config import settings
@@ -128,49 +127,60 @@ class ScoringEngine:
     """
 
     def __init__(self, weights: Optional[dict[str, float]] = None) -> None:
+        from app.config import settings
         self.weights = weights or {
-            "technical": settings.WEIGHT_TECHNICAL,
-            "fundamental": settings.WEIGHT_FUNDAMENTAL,
-            "valuation": settings.WEIGHT_VALUATION,
-            "news": settings.WEIGHT_NEWS,
-            "sentiment": settings.WEIGHT_SENTIMENT,
-            "macro": settings.WEIGHT_MACRO,
-            "options": settings.WEIGHT_OPTIONS,
-            "institution": settings.WEIGHT_INSTITUTION,
+            "technical": settings.SCORE_WEIGHTS.get("technical", 0.20),
+            "fundamental": settings.SCORE_WEIGHTS.get("fundamental", 0.15),
+            "valuation": settings.SCORE_WEIGHTS.get("valuation", 0.15),
+            "news": settings.SCORE_WEIGHTS.get("news", 0.10),
+            "sentiment": settings.SCORE_WEIGHTS.get("sentiment", 0.10),
+            "macro": settings.SCORE_WEIGHTS.get("macro", 0.10),
+            "options": settings.SCORE_WEIGHTS.get("options", 0.10),
+            "institution": settings.SCORE_WEIGHTS.get("institution", 0.10),
         }
 
     # ── Public API ──────────────────────────────────────────────────────
 
     def compute(self, data: dict[str, Any]) -> CompositeScore:
         """
-        Compute the full composite score.
-
-        Args:
-            data: Dict containing at minimum:
-                - closes: list[float]  (closing prices, oldest first)
-                - fundamentals: dict   (PE, PB, margin, revenue growth, etc.)
-                - news_sentiment: float (-1 to 1, optional)
-                - social_sentiment: float (-1 to 1, optional)
-                - macro: dict (vix, rates, usd, optional)
-                - options: dict (put_call_ratio, iv, optional)
-                - institution: dict (insider_net, inst_flow, optional)
-
-        Returns:
-            CompositeScore with 8 dimensions + weighted overall.
+        Compute the full composite score with data coverage tracking.
+        
+        Dimensions with no real input data get confidence=0 and are excluded
+        from the weighted average. The overall score is renormalized over
+        available dimensions only.
         """
         closes = data.get("closes", [])
         fund = data.get("fundamentals", {})
+        news_sent = data.get("news_sentiment", None)
+        social_sent = data.get("social_sentiment", None)
+        macro_data = data.get("macro", None)
+        options_data = data.get("options", None)
+        inst_data = data.get("institution", None)
 
+        # Score all dimensions
         technical = self._score_technical(closes)
         fundamental = self._score_fundamental(fund)
         valuation = self._score_valuation(fund, closes)
-        news = self._score_news(data.get("news_sentiment", 0.0))
-        sentiment = self._score_sentiment(data.get("social_sentiment", 0.0))
-        macro = self._score_macro(data.get("macro", {}))
-        options = self._score_options(data.get("options", {}))
-        institution = self._score_institution(data.get("institution", {}))
+        news = self._score_news(news_sent if news_sent is not None else 0.0)
+        sentiment = self._score_sentiment(social_sent if social_sent is not None else 0.0)
+        macro = self._score_macro(macro_data or {})
+        options = self._score_options(options_data or {})
+        institution = self._score_institution(inst_data or {})
 
-        dimensions = {
+        # Track which dimensions have real data (confidence > 0.1)
+        data_provided = {
+            "technical": bool(closes),
+            "fundamental": bool(fund),
+            "valuation": bool(fund and closes),
+            "news": news_sent is not None,
+            "sentiment": social_sent is not None,
+            "macro": macro_data is not None,
+            "options": options_data is not None,
+            "institution": inst_data is not None,
+        }
+
+        # Zero out confidence for dimensions with no real data
+        all_dims = {
             "technical": technical,
             "fundamental": fundamental,
             "valuation": valuation,
@@ -180,14 +190,29 @@ class ScoringEngine:
             "options": options,
             "institution": institution,
         }
+        for dim_name, provided in data_provided.items():
+            if not provided:
+                all_dims[dim_name].confidence = 0.0
 
-        overall = sum(
-            self.weights[dim] * dimensions[dim].score
-            for dim in self.weights
+        # Renormalize overall score over available dimensions only
+        available_weight = sum(
+            self.weights[dim] for dim, provided in data_provided.items() if provided
         )
-        overall = round(_clamp(overall), 2)
+        if available_weight > 0:
+            overall = sum(
+                self.weights[dim] * all_dims[dim].score
+                for dim, provided in data_provided.items() if provided
+            ) / available_weight
+        else:
+            overall = 50.0  # No data at all
 
-        return CompositeScore(
+        overall = round(_clamp(overall), 2)
+        coverage_pct = round(sum(data_provided.values()) / len(data_provided) * 100)
+        avg_confidence = round(
+            sum(d.confidence for d in all_dims.values()) / len(all_dims), 2
+        )
+
+        result = CompositeScore(
             overall=overall,
             technical=technical,
             fundamental=fundamental,
@@ -198,7 +223,14 @@ class ScoringEngine:
             options=options,
             institution=institution,
             weights=self.weights,
+            computed_at=datetime.now(timezone.utc).isoformat(),
         )
+        # Attach metadata via model_extra
+        result._data_coverage = coverage_pct
+        result._avg_confidence = avg_confidence
+        result._available_dimensions = [d for d, p in data_provided.items() if p]
+        result._missing_dimensions = [d for d, p in data_provided.items() if not p]
+        return result
 
     # ── 1. Technical ────────────────────────────────────────────────────
 

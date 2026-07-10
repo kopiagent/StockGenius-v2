@@ -1,42 +1,41 @@
 # StockGenius v2
 
-**Production-grade AI stock research platform** with deterministic multi-dimensional scoring, multi-agent analysis pipeline, and multi-model LLM routing.
+**AI-powered stock research platform** with deterministic multi-dimensional scoring and multi-agent LLM analysis.
 
-![Python](https://img.shields.io/badge/Python-3.10+-blue)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-green)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-blue)
-![Redis](https://img.shields.io/badge/Redis-7-red)
-![License](https://img.shields.io/badge/License-MIT-yellow)
+> **Status: Early-stage prototype (~35-40% complete). Not production-ready. Do not use for real trading decisions.**
 
 ---
 
-## Overview
+## What This Is
 
-StockGenius v2 transforms stock research by combining **deterministic quantitative scoring** with **LLM-powered narrative analysis**. The scoring engine computes objective 0–100 scores across 8 dimensions using pure math — the LLM explains but never alters them.
+StockGenius v2 is a **research and analysis prototype** that combines quantitative scoring with LLM-driven narrative analysis. It is designed to become the research engine module within the [KOPI AI](https://github.com/kopiagent) ecosystem, integrated with EVE Finance for account management.
 
-### Architecture
+### What It Is NOT
+
+- ❌ Not a brokerage or trading platform
+- ❌ Not a white-label financial system
+- ❌ Not production-ready (no auth, no multi-tenant, no real-time data guarantees)
+- ❌ Not suitable for real investment decisions
+
+---
+
+## Architecture
 
 ```
-                    ┌──────────────────────────────────────────────┐
-                    │              FastAPI Application              │
-                    │              (port 8798)                      │
-                    └──────────────┬───────────────────────────────┘
-                                   │
-                    ┌──────────────▼───────────────────────────────┐
-                    │           REST API (/api/v1/)                │
-                    │  Market · Analysis · Portfolio · Backtest    │
-                    │  Alerts · Reports · Screener                 │
-                    └──────┬───────┬───────┬───────┬───────────────┘
-                           │       │       │       │
-              ┌────────────▼──┐ ┌──▼───┐ ┌─▼─────┐ ┌▼──────────────┐
-              │ Scoring Engine│ │Agents│ │  LLM  │ │ Data Services │
-              │  (8 dims)     │ │(6)   │ │Router │ │ Yahoo/Finnhub │
-              │  Deterministic│ │      │ │Multi  │ │ Alpaca/AV     │
-              └───────────────┘ └──────┘ │Provider└───────────────┘
-                                         └──────┘
-                    ┌──────────────────────────────────────────────┐
-                    │     PostgreSQL (7 tables) + Redis (cache)    │
-                    └──────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────┐
+│                 FastAPI Application                  │
+│                   (port 8798)                        │
+├─────────────────────────────────────────────────────┤
+│  REST API (/api/v1/)                                │
+│  Market · Analysis · Portfolio · Backtest · Alerts  │
+├──────────┬──────────┬──────────┬────────────────────┤
+│ Scoring  │  Agents  │   LLM    │  Data Services     │
+│ Engine   │  (6)     │  Router  │  Yahoo Finance     │
+│ 8 dims   │          │ Multi-   │  (reference only)  │
+│ Pure math│          │ provider │                    │
+├──────────┴──────────┴──────────┴────────────────────┤
+│  PostgreSQL (7 tables) + Redis (async cache)        │
+└─────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -45,81 +44,44 @@ StockGenius v2 transforms stock research by combining **deterministic quantitati
 
 ### 1. Deterministic 0–100 Scoring Engine
 
-Scores are computed via pure mathematical formulas — **no LLM involved**. The LLM can only explain scores, never change them.
+Scores are computed via pure mathematical formulas. The LLM can explain scores but never change them.
 
-| Dimension | Weight | Key Factors |
-|-----------|--------|-------------|
-| **Technical** | 20% | RSI(14), MACD crossover, MA20/MA50 golden cross, Bollinger %B |
-| **Fundamental** | 15% | P/E ratio, profit margin, revenue growth, EPS trend |
-| **Valuation** | 15% | DCF proxy, PEG ratio, sector comparison |
-| **News** | 10% | Headline sentiment scoring, news velocity |
-| **Sentiment** | 10% | Fear & Greed index, social sentiment |
-| **Macro** | 10% | VIX, interest rates, USD strength, sector rotation |
-| **Options** | 10% | Put/Call ratio, implied volatility skew |
-| **Institution** | 10% | Insider trading patterns, institutional flow |
+| Dimension | Weight | Status |
+|-----------|--------|--------|
+| Technical | 20% | ✅ RSI, MACD, MA cross, Bollinger |
+| Fundamental | 15% | ⚠️ Partial — needs real data API |
+| Valuation | 15% | ⚠️ Partial — DCF proxy only |
+| News | 10% | ⚠️ Keyword-based sentiment (not FinBERT) |
+| Sentiment | 10% | 🔴 Stub — no social data source |
+| Macro | 10% | 🔴 Stub — no macro data feed |
+| Options | 10% | 🔴 Stub — no options data |
+| Institution | 10% | 🔴 Stub — no insider/flow data |
 
-Each dimension returns `{score: 0-100, confidence: 0-1, factors: [...]}`.
+**Data coverage tracking:** Missing dimensions get `confidence: 0` and are excluded from the weighted average. The API returns `data_coverage` percentage so consumers know how complete the score is.
+
+> ⚠️ **Known issue:** Technical indicators (RSI, MACD) use simplified algorithms that may not match TradingView or Bloomberg. See P2 roadmap.
 
 ### 2. Multi-Agent Pipeline
 
-Six specialized agents run sequentially, each receiving the deterministic scores plus market data:
-
 ```
-Data Agent �� Bull Agent → Bear Agent → Risk Agent → Compliance Agent → Judge Agent
+Data → Bull → Bear → Risk → Compliance → Judge
 ```
 
-| Agent | Role |
-|-------|------|
-| **Data** | Aggregates price, fundamentals, news, macro indicators |
-| **Bull** | Builds the strongest bullish case from positive factors |
-| **Bear** | Builds the strongest bearish case from negative factors |
-| **Risk** | Quantifies downside risk, position sizing, stop-loss levels |
-| **Compliance** | Flags volatility warnings, data quality, disclaimers |
-| **Judge** | Synthesizes all agents into final verdict + executive summary |
+Each agent receives the deterministic scores and produces structured arguments via LLM. The Judge agent synthesizes everything into a final verdict.
 
 ### 3. Multi-Model LLM Router
 
-Routes across providers with automatic health checking and fallback:
-
 ```
-KOPI (kopi-o) → OpenAI (GPT-4o) → Anthropic (Claude) → GLM → Local (Ollama)
+KOPI (kopi-o) → OpenAI → Anthropic → Ollama (local)
 ```
 
-- Automatic failover on errors, timeouts, or rate limits
-- Health tracking with circuit-breaker pattern
-- Per-provider latency monitoring
-- JSON mode support for structured agent output
+Automatic failover with health tracking.
 
-### 4. Persistent Memory
+### 4. Data Layer
 
-**PostgreSQL** (7 tables):
-- `sg_reports` — Full analysis reports with scores + agent outputs
-- `sg_watchlists` — User stock watchlists
-- `sg_portfolios` — Paper trading portfolios
-- `sg_holdings` — Portfolio positions
-- `sg_trades` — Trade history
-- `sg_alerts` — Alert rules (price, news, score changes)
-- `sg_backtests` — Backtest results
-
-**Redis** (layered caching):
-- Quotes: 2 min TTL
-- Charts: 5 min TTL
-- Fundamentals: 10 min TTL
-- Analysis: 5 min TTL
-
-### 5. Paper Portfolio & Backtesting
-
-- Virtual cash account with multi-currency support
-- Buy/sell with commission modeling
-- Historical backtesting with configurable strategies
-- Performance analytics: Sharpe ratio, max drawdown, win rate
-
-### 6. Automation & Alerts
-
-- **Price alerts**: Above/below threshold
-- **News alerts**: Keyword matching
-- **Score alerts**: Composite or dimension score crosses threshold
-- **Scheduled reports**: Daily market summary via cron
+- **PostgreSQL** via asyncpg (7 tables for reports, portfolio, alerts, backtests)
+- **Redis** async caching with TTL-based invalidation
+- **Health checks** that actually verify connectivity
 
 ---
 
@@ -134,136 +96,99 @@ KOPI (kopi-o) → OpenAI (GPT-4o) → Anthropic (Claude) → GLM → Local (Olla
 ### Installation
 
 ```bash
-git clone https://github.com/LINYIQ66/StockGenius-v2.git
+git clone https://github.com/kopiagent/StockGenius-v2.git
 cd StockGenius-v2
 pip install -r requirements.txt
 ```
 
 ### Configuration
 
-Set environment variables (or create `.env`):
+Copy `.env.example` to `.env` and fill in your credentials:
 
 ```bash
-# Database
-export DATABASE_URL="postgresql://user:pass@localhost/eve_finance"
-export REDIS_URL="redis://localhost:6379/0"
-
-# LLM API Keys
-export KOPI_API_KEY="your-kopi-key"
-export OPENAI_API_KEY="your-openai-key"
-export ANTHROPIC_API_KEY="your-anthropic-key"
-
-# Data Sources
-export ALPHA_VANTAGE_API_KEY="your-av-key"
-export FINNHUB_KEY="your-finnhub-key"
+cp .env.example .env
+# Edit .env with your API keys
 ```
+
+All configuration is read from environment variables. **No credentials are hardcoded.**
 
 ### Run
 
 ```bash
 python run.py
-# Server starts at http://localhost:8798
-# Interactive docs at http://localhost:8798/docs
-```
-
-### Production (systemd)
-
-```bash
-cat > /etc/systemd/system/stockgenius-v2.service << 'EOF'
-[Unit]
-Description=StockGenius v2
-After=network.target postgresql.service redis-server.service
-
-[Service]
-Type=simple
-ExecStart=/usr/bin/python3 /root/StockGenius/run.py
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-systemctl enable stockgenius-v2
-systemctl start stockgenius-v2
+# API at http://localhost:8798
+# Docs at http://localhost:8798/docs
 ```
 
 ---
 
 ## API Reference
 
-Base URL: `http://localhost:8798/api/v1/`
+Base URL: `/api/v1/`
 
 ### Health
 ```http
 GET /api/v1/health
-→ { "status": "ok", "version": "2.0.0" }
+→ {
+    "status": "ok" | "degraded",
+    "services": { "postgres": "up", "redis": "up", "llm": "configured" }
+  }
 ```
 
 ### Market Data
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/quote/{symbol}` | Real-time quote |
-| GET | `/chart/{symbol}` | Price chart (1d/1w/1mo/3mo/1y) |
-| GET | `/fundamentals/{symbol}` | P/E, EPS, margins, growth |
-| GET | `/market-overview` | S&P 500, NASDAQ, Dow, VIX + watchlist |
-| GET | `/screener` | Stock screener with filters |
-| GET | `/signals` | Technical signals across watchlist |
+| GET | `/quote/{symbol}` | Reference price (Yahoo Finance) |
+| GET | `/chart/{symbol}` | Price chart |
+| GET | `/fundamentals/{symbol}` | Fundamentals (limited — see known issues) |
+| GET | `/market-overview` | Index summary + watchlist |
+| GET | `/screener` | Stock screener |
+| GET | `/signals` | Technical signals |
 
 ### Analysis
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/ai-analysis/{symbol}` | **Full pipeline** — 8-dim scoring + 6 agents |
-| GET | `/scoring/{symbol}` | Deterministic scores only (fast, no LLM) |
-| GET | `/llm-status` | LLM router health + provider status |
-
-**AI Analysis Response Structure:**
-```json
-{
-  "symbol": "AAPL",
-  "scores": {
-    "overall": 54.7,
-    "technical": { "score": 55.5, "confidence": 0.6, "factors": [...] },
-    "fundamental": { "score": 48.2, "confidence": 0.5, "factors": [...] },
-    "valuation": { "score": 35.0, "confidence": 0.4, "factors": [...] },
-    ...
-  },
-  "agents": {
-    "bull": { "thesis": "...", "strength": 8, "key_drivers": [...] },
-    "bear": { "thesis": "...", "weaknesses": [...] },
-    "risk": { "overall_risk": "MODERATE", "stop_loss": 290, ... },
-    "compliance": { "flags": [...], "data_quality": "high" },
-    "judge": { "executive_summary": "...", "verdict": "HOLD" }
-  }
-}
-```
+| GET | `/ai-analysis/{symbol}` | Full pipeline: scoring + 6 agents |
+| GET | `/scoring/{symbol}` | Deterministic scores only (fast) |
+| GET | `/llm-status` | LLM provider status |
 
 ### Portfolio
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/portfolio/positions` | List all positions |
-| POST | `/portfolio/add` | Add a position |
-| DELETE | `/portfolio/remove` | Remove a position |
-| GET | `/portfolio/summary` | Portfolio summary (NAV, P&L) |
+| Method | Endpoint | Status | Description |
+|--------|----------|--------|-------------|
+| GET | `/portfolio` | ✅ Active | Returns empty portfolio (read-only) |
+| POST | `/portfolio/add` | 🔴 503 | Disabled — requires auth |
+| DELETE | `/portfolio/remove` | 🔴 503 | Disabled — requires auth |
 
-### Backtesting
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/backtest/run` | Run historical backtest |
+---
 
-### Alerts
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/alerts/rules` | List alert rules |
-| POST | `/alerts/rules` | Create alert rule |
-| GET | `/alerts/triggers` | List triggered alerts |
+## Known Issues & Limitations
 
-### Reports
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/reports/generate` | Generate full report |
-| GET | `/reports/list` | List saved reports |
-| GET | `/reports/{id}` | Get report by ID |
+### Critical (P0)
+- [ ] **No authentication** — all endpoints are public
+- [ ] **No user isolation** — no multi-user support
+- [ ] **CORS restricted** but no API key required
+
+### Architecture (P1)
+- [ ] No Alembic migrations
+- [ ] No automated tests
+- [ ] No CI/CD pipeline
+- [ ] No rate limiting
+- [ ] No audit logging
+
+### Data Quality (P1-P2)
+- [ ] **Fundamentals are partially static** — only 7 US stocks have data
+- [ ] **No real-time data** — Yahoo Finance reference prices only
+- [ ] **News sentiment is keyword-based** — not FinBERT or financial NLP
+- [ ] **4 of 8 scoring dimensions lack data sources** (sentiment, macro, options, institution)
+- [ ] **Technical indicators use simplified algorithms** — may not match standard platforms
+
+### Not Implemented
+- [ ] User authentication / authorization
+- [ ] Multi-tenant (white-label) support
+- [ ] Paper trading with cash accounts
+- [ ] Real broker integration
+- [ ] Mobile app
+- [ ] WebSocket streaming
 
 ---
 
@@ -272,52 +197,59 @@ GET /api/v1/health
 ```
 StockGenius/
 ├── app/
-│   ├── main.py              # FastAPI app + router registration
-│   ├── config.py            # Pydantic settings (env-driven)
-│   ├── database.py          # PostgreSQL + Redis connection pools
+│   ├── main.py              # FastAPI app + lifecycle hooks
+│   ├── config.py            # Pydantic settings (env-only, no secrets)
+│   ├── database.py          # Async PostgreSQL + Redis
 │   ├── scoring/
-│   │   └── engine.py        # 8-dimension deterministic scoring
+│   │   └���─ engine.py        # 8-dimension scoring with data coverage
 │   ├── agents/
-│   │   ├── pipeline.py      # Agent orchestration (6 agents)
+│   │   ├── pipeline.py      # Agent orchestration
 │   │   ├── base.py          # Base agent class
-│   │   ├── data_agent.py    # Market data aggregation
-│   │   ├── bull_agent.py    # Bullish analysis
-│   │   ├── bear_agent.py    # Bearish analysis
-│   │   ├── risk_agent.py    # Risk assessment
-│   │   ├── compliance.py    # Compliance + disclaimers
-│   │   └── judge_agent.py   # Final verdict synthesis
+│   │   └── *.py             # Individual agents
 │   ├── llm/
 │   │   └── router.py        # Multi-provider LLM router
 │   ├── routers/
 │   │   ├── market.py        # Market data endpoints
 │   │   ├── analysis.py      # Analysis endpoints
-│   │   ├── portfolio.py     # Portfolio endpoints
-│   │   ├── backtest.py      # Backtest endpoints
-│   │   ├── alerts.py        # Alert endpoints
-│   │   └── reports.py       # Report endpoints
+│   │   ├── portfolio.py     # Portfolio (read-only)
+│   │   └── *.py             # Other endpoints
 │   ├── services/
-│   │   ├── data_service.py  # Yahoo Finance + multi-source data
-│   │   └── backtest_service.py
+│   │   └── data_service.py  # Yahoo Finance data fetching
 │   └── models/
-│       ├── schemas.py       # Pydantic request/response models
-│       └── db_models.py     # SQLAlchemy ORM models
-├── frontend/                # Web UI (served at /stock/)
-│   ├── index.html           # Main dashboard
-│   ├── app.js               # Frontend logic
-│   └── nginx-stock.conf     # Nginx config reference
+│       ├── schemas.py       # Pydantic models
+│       └── db_models.py     # SQLAlchemy ORM
+├── frontend/                # Web UI
+├── .env.example             # Template for environment config
 ├── requirements.txt
-├── run.py                   # Entry point
-└── README.md
+└── run.py
 ```
 
 ---
 
-## Design Principles
+## Roadmap
 
-1. **Scores are deterministic** — The same inputs always produce the same scores. LLMs explain but never modify scores.
-2. **Graceful degradation** — If an LLM provider is down, agents return fallback responses. If a data source fails, the system uses cached or alternative sources.
-3. **Separation of concerns** — Scoring, agents, LLM, data fetching, and API routing are all independent modules.
-4. **Production-ready** — systemd service, structured logging, health checks, circuit breakers, Redis caching.
+### P0 — Security & Stability
+- [ ] Add authentication (JWT or API key)
+- [ ] Add user model with `user_id` on all tables
+- [ ] Implement Alembic migrations
+- [ ] Add rate limiting
+- [ ] Add structured error responses
+
+### P1 — Data Quality
+- [ ] Integrate real fundamentals API (SEC EDGAR / Financial Modeling Prep)
+- [ ] Replace keyword sentiment with FinBERT
+- [ ] Add macro data source (FRED / Alpha Vantage)
+- [ ] Add options data source
+- [ ] Validate technical indicators against TradingView
+- [ ] Add automated tests
+
+### P2 — Product Evolution
+- [ ] Integrate with EVE Finance auth system
+- [ ] Microservice architecture for research engine
+- [ ] Multi-currency portfolio analysis
+- [ ] Hong Kong stock support
+- [ ] WebSocket real-time updates
+- [ ] Mobile-responsive UI
 
 ---
 
@@ -326,22 +258,20 @@ StockGenius/
 | Layer | Technology |
 |-------|-----------|
 | Backend | FastAPI, Python 3.10 |
-| Database | PostgreSQL 15 |
-| Cache | Redis 7 |
-| LLM | KOPI (kopi-o), OpenAI, Anthropic, Ollama |
-| Data | Yahoo Finance, Alpaca, Alpha Vantage, Finnhub |
-| Frontend | Vanilla JS + Chart.js + Lightweight Charts |
-| Deployment | systemd + Nginx reverse proxy |
-
----
-
-## Live Demo
-
-- **API**: `http://45.32.109.144:8798/docs`
-- **Frontend**: `http://45.32.109.144/stock/`
+| Database | PostgreSQL (asyncpg) |
+| Cache | Redis (async) |
+| LLM | KOPI (kopi-o), OpenAI, Anthropic |
+| Data | Yahoo Finance (reference only) |
+| Frontend | Vanilla JS + Chart.js |
 
 ---
 
 ## License
 
 MIT
+
+---
+
+## Disclaimer
+
+This software is for **educational and research purposes only**. It does not constitute investment advice. The scoring engine and AI analysis may contain errors. Always verify data from multiple sources before making any financial decisions.

@@ -34,7 +34,7 @@ async def get_ai_analysis(symbol: str):
         ctx, report = await run_analysis_pipeline(sym)
         # report is a plain dict from our pipeline — return as-is
         try:
-            await cache_set(cache_key, json.dumps(report, default=str), settings.CACHE_TTL_ANALYSIS)
+            await cache_set(cache_key, report, settings.CACHE_TTL_ANALYSIS)
         except Exception:
             pass
         return report

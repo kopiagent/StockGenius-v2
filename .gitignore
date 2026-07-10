@@ -1,3 +1,10 @@
 __pycache__/
 *.pyc
+*.pyo
 .env
+*.egg-info/
+.venv/
+venv/
+node_modules/
+*.log
+.DS_Store
