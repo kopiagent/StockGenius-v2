@@ -8,3 +8,4 @@ redis[hiredis]
 sqlalchemy>=2.0
 numpy
 psycopg2-binary
+yfinance>=0.2.31
