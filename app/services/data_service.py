@@ -1,24 +1,23 @@
 """
 Data Service — External market data fetching.
 
-Primary source: Yahoo Finance via yfinance library.
-Fallback: HTTP-based Yahoo Finance API, static data for known stocks.
+Primary source for quotes/charts: Alpaca Markets (real-time IEX feed).
+Fallback for quotes/charts: yfinance + Yahoo Finance HTTP API.
+Fundamentals/Options/Institutional/News: yfinance only (Alpaca doesn't provide).
 
-This module migrates and extends the Yahoo Finance logic from the
-original StockGenius v1 backend.py.
+All US stocks supported via Alpaca — no hardcoded ticker limits.
 """
 from __future__ import annotations
 
 import json
 import logging
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 
 import httpx
 
 from app.config import settings
-from app.database import cache_get, cache_set
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +28,20 @@ try:
 except ImportError:
     _HAS_YFINANCE = False
     logger.warning("yfinance not installed — will use HTTP fallback for data fetching")
+
+# ── Alpaca config ──────────────────────────────────────────────────────
+ALPACA_DATA_BASE = "https://data.alpaca.markets"
+ALPACA_TRADE_BASE = "https://paper-api.alpaca.markets"  # paper for data; key works on both
+
+def _alpaca_headers() -> dict:
+    return {
+        "APCA-API-KEY-ID": settings.ALPACA_KEY_ID,
+        "APCA-API-SECRET-KEY": settings.ALPACA_SECRET,
+    }
+
+def _has_alpaca() -> bool:
+    return bool(settings.ALPACA_KEY_ID and settings.ALPACA_SECRET)
+
 
 # ── Known fundamental data (static fallback for major stocks) ───────────
 _STATIC_FUNDAMENTALS: dict[str, dict[str, Any]] = {
@@ -69,12 +82,36 @@ def _format_pct(val: Any) -> str:
         return str(val)
 
 
+# ── Alpaca timeframe mapping ───────────────────────────────────────────
+_ALPACA_TIMEFRAME_MAP = {
+    "1m": "1Min", "5m": "5Min", "15m": "15Min", "1h": "1Hour", "1d": "1Day",
+    "1wk": "1Week", "1mo": "1Month",
+}
+
+def _alpaca_timeframe(interval: str) -> str:
+    return _ALPACA_TIMEFRAME_MAP.get(interval, "1Day")
+
+def _alpaca_period_to_dates(period: str) -> tuple[str, str]:
+    """Convert a yfinance-style period to Alpaca start/end dates."""
+    now = datetime.now(timezone.utc)
+    period_map = {
+        "1d": 1, "5d": 5, "1mo": 30, "3mo": 90, "6mo": 180,
+        "1y": 365, "2y": 730, "5y": 1825, "10y": 3650,
+    }
+    days = period_map.get(period, 30)
+    start = (now - timedelta(days=days)).strftime("%Y-%m-%d")
+    end = now.strftime("%Y-%m-%d")
+    return start, end
+
+
 class DataService:
     """
     Market data service with caching.
 
-    All methods are async and use Redis caching where available.
-    Falls back gracefully when Redis is not initialized.
+    Data source priority:
+    - Quotes/Charts: Alpaca → yfinance → Yahoo HTTP
+    - Fundamentals/Options/Institutional/News: yfinance → static fallback
+    - Macro: yfinance → defaults
     """
 
     def __init__(self) -> None:
@@ -88,25 +125,28 @@ class DataService:
         self, symbol: str, period: str = "1mo", interval: str = "1d"
     ) -> dict[str, Any]:
         """
-        Fetch chart/candlestick data from Yahoo Finance.
+        Fetch chart/candlestick data.
 
-        Args:
-            symbol: Stock ticker (e.g. 'AAPL').
-            period: Time range (1d, 5d, 1mo, 3mo, 6mo, 1y, 2y, 5y, max).
-            interval: Bar interval (1m, 5m, 15m, 1h, 1d, 1wk, 1mo).
-
-        Returns:
-            Dict with 'meta' and 'candles' keys.
+        Priority: Alpaca → yfinance → Yahoo HTTP API.
         """
         sym = symbol.upper()
         cache_key = f"chart:{sym}:{period}:{interval}"
 
-        # Check cache
         cached = await self._cache_get(cache_key)
         if cached:
             return json.loads(cached)
 
-        # Try yfinance first
+        # 1) Try Alpaca (primary for bars)
+        if _has_alpaca():
+            try:
+                result = await self._fetch_chart_alpaca(sym, period, interval)
+                if result and result.get("candles"):
+                    await self._cache_set(cache_key, json.dumps(result), settings.CACHE_TTL_CHART)
+                    return result
+            except Exception as e:
+                logger.warning("Alpaca chart failed for %s, falling back: %s", sym, e)
+
+        # 2) Try yfinance
         if _HAS_YFINANCE:
             try:
                 result = await self._fetch_chart_yfinance(sym, period, interval)
@@ -116,7 +156,7 @@ class DataService:
             except Exception as e:
                 logger.warning("yfinance chart failed for %s, falling back to HTTP: %s", sym, e)
 
-        # Fallback: HTTP-based Yahoo Finance API
+        # 3) Yahoo HTTP fallback
         url = (
             f"{self.base_url}/v8/finance/chart/{urllib.parse.quote(sym)}"
             f"?interval={interval}&range={period}"
@@ -155,6 +195,93 @@ class DataService:
             logger.error("Chart fetch failed for %s: %s", sym, e)
             return {"meta": {}, "candles": []}
 
+    async def _fetch_chart_alpaca(self, sym: str, period: str, interval: str) -> dict:
+        """Fetch historical bars from Alpaca Markets (IEX feed)."""
+        tf = _alpaca_timeframe(interval)
+        start, end = _alpaca_period_to_dates(period)
+
+        url = f"{ALPACA_DATA_BASE}/v2/stocks/{sym}/bars"
+        params = {
+            "timeframe": tf,
+            "start": start,
+            "end": end,
+            "limit": 10000,
+            "feed": "iex",  # Free IEX feed
+            "sort": "asc",
+        }
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            r = await client.get(url, headers=_alpaca_headers(), params=params)
+            if r.status_code != 200:
+                logger.warning("Alpaca bars %s returned %d: %s", sym, r.status_code, r.text[:200])
+                return {"meta": {}, "candles": []}
+
+            data = r.json()
+            bars = data.get("bars", [])
+
+            if not bars:
+                return {"meta": {}, "candles": []}
+
+            candles = []
+            for bar in bars:
+                dt = datetime.fromisoformat(bar["t"].replace("Z", "+00:00"))
+                candles.append({
+                    "t": dt.strftime("%m/%d"),
+                    "o": round(bar["o"], 2),
+                    "h": round(bar["h"], 2),
+                    "l": round(bar["l"], 2),
+                    "c": round(bar["c"], 2),
+                    "v": int(bar["v"]),
+                })
+
+            # Build meta from last bar + snapshot
+            last_close = candles[-1]["c"] if candles else 0
+            meta = {"regularMarketPrice": last_close, "longName": sym}
+
+            # Enrich with snapshot if available
+            try:
+                snapshot = await self._fetch_alpaca_snapshot(sym)
+                if snapshot:
+                    meta["regularMarketPrice"] = snapshot.get("price", last_close)
+                    meta["regularMarketDayHigh"] = snapshot.get("day_high")
+                    meta["regularMarketDayLow"] = snapshot.get("day_low")
+                    meta["regularMarketVolume"] = snapshot.get("volume")
+                    meta["fiftyTwoWeekHigh"] = snapshot.get("week52_high")
+                    meta["fiftyTwoWeekLow"] = snapshot.get("week52_low")
+                    meta["chartPreviousClose"] = snapshot.get("prev_close")
+            except Exception:
+                pass
+
+            return {"meta": meta, "candles": candles}
+
+    async def _fetch_alpaca_snapshot(self, sym: str) -> Optional[dict]:
+        """Fetch a single stock snapshot from Alpaca."""
+        url = f"{ALPACA_DATA_BASE}/v2/stocks/{sym}/snapshot"
+        params = {"feed": "iex"}
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            r = await client.get(url, headers=_alpaca_headers(), params=params)
+            if r.status_code != 200:
+                return None
+
+            data = r.json()
+            latest_trade = data.get("latestTrade", {})
+            daily_bar = data.get("dailyBar", {})
+            prev_bar = data.get("prevDailyBar", {})
+
+            price = latest_trade.get("p", daily_bar.get("c", 0))
+            prev_close = prev_bar.get("c", price)
+
+            return {
+                "price": round(price, 2),
+                "day_high": round(daily_bar.get("h", 0), 2),
+                "day_low": round(daily_bar.get("l", 0), 2),
+                "volume": int(daily_bar.get("v", 0)),
+                "prev_close": round(prev_close, 2),
+                "change": round(price - prev_close, 2) if prev_close else 0,
+                "pct": round((price - prev_close) / prev_close * 100, 2) if prev_close else 0,
+            }
+
     async def _fetch_chart_yfinance(self, sym: str, period: str, interval: str) -> dict:
         """Fetch chart data using yfinance library."""
         import asyncio
@@ -176,7 +303,6 @@ class DataService:
                     "v": int(row.get("Volume", 0)),
                 })
 
-            # Build meta from fast_info / info
             meta = {}
             try:
                 fi = ticker.fast_info
@@ -208,27 +334,47 @@ class DataService:
     async def get_quotes(self, symbols: list[str]) -> list[dict[str, Any]]:
         """
         Fetch quotes for multiple symbols.
-        Tries yfinance first, falls back to chart-based quotes.
+
+        Priority: Alpaca snapshots (batch, fast) → yfinance → chart-based.
         """
         results = []
+        to_fetch = []
+
+        # Check cache first
         for sym in symbols:
             sym = sym.upper()
             cache_key = f"quote:{sym}"
             cached = await self._cache_get(cache_key)
             if cached:
                 results.append(json.loads(cached))
-                continue
+            else:
+                to_fetch.append(sym)
 
+        if not to_fetch:
+            return results
+
+        # 1) Try Alpaca batch snapshots (fastest)
+        if _has_alpaca() and to_fetch:
+            try:
+                alpaca_quotes = await self._fetch_quotes_alpaca(to_fetch)
+                for q in alpaca_quotes:
+                    cache_key = f"quote:{q['symbol']}"
+                    await self._cache_set(cache_key, json.dumps(q), settings.CACHE_TTL_QUOTE)
+                    results.append(q)
+                    to_fetch = [s for s in to_fetch if s != q["symbol"]]
+            except Exception as e:
+                logger.warning("Alpaca batch quotes failed: %s", e)
+
+        # 2) Remaining: try yfinance
+        for sym in to_fetch[:]:
             quote = None
-
-            # Try yfinance first
             if _HAS_YFINANCE:
                 try:
                     quote = await self._fetch_quote_yfinance(sym)
                 except Exception as e:
-                    logger.warning("yfinance quote failed for %s, falling back: %s", sym, e)
+                    logger.warning("yfinance quote failed for %s: %s", sym, e)
 
-            # Fallback: chart-based quote
+            # 3) Fallback: chart-based quote
             if quote is None:
                 data = await self.get_chart(sym, period="5d")
                 meta = data.get("meta", {})
@@ -256,10 +402,55 @@ class DataService:
                     "spark": closes[-20:] if closes else [],
                 }
 
-            await self._cache_set(cache_key, json.dumps(quote), settings.CACHE_TTL_QUOTE)
-            results.append(quote)
+            if quote:
+                cache_key = f"quote:{sym}"
+                await self._cache_set(cache_key, json.dumps(quote), settings.CACHE_TTL_QUOTE)
+                results.append(quote)
 
         return results
+
+    async def _fetch_quotes_alpaca(self, symbols: list[str]) -> list[dict]:
+        """Batch fetch snapshots from Alpaca (IEX feed). Up to 1000 symbols."""
+        # Alpaca snapshots endpoint supports comma-separated symbols
+        sym_str = ",".join(symbols)
+        url = f"{ALPACA_DATA_BASE}/v2/stocks/snapshots"
+        params = {"symbols": sym_str, "feed": "iex"}
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            r = await client.get(url, headers=_alpaca_headers(), params=params)
+            if r.status_code != 200:
+                logger.warning("Alpaca snapshots returned %d: %s", r.status_code, r.text[:200])
+                return []
+
+            data = r.json()
+            results = []
+
+            for sym, snap in data.items():
+                latest_trade = snap.get("latestTrade", {})
+                daily_bar = snap.get("dailyBar", {})
+                prev_bar = snap.get("prevDailyBar", {})
+
+                price = latest_trade.get("p", daily_bar.get("c", 0))
+                prev_close = prev_bar.get("c", price)
+                change = round(price - prev_close, 2) if prev_close else 0
+                pct = round(change / prev_close * 100, 2) if prev_close else 0
+
+                results.append({
+                    "symbol": sym,
+                    "name": settings.INDICES.get(sym, sym),
+                    "price": round(price, 2),
+                    "change": change,
+                    "pct": pct,
+                    "dayHigh": round(daily_bar.get("h", 0), 2),
+                    "dayLow": round(daily_bar.get("l", 0), 2),
+                    "volume": int(daily_bar.get("v", 0)),
+                    "week52High": None,
+                    "week52Low": None,
+                    "longName": sym,
+                    "spark": [],
+                })
+
+            return results
 
     async def _fetch_quote_yfinance(self, sym: str) -> Optional[dict]:
         """Fetch a quote using yfinance."""
@@ -298,8 +489,8 @@ class DataService:
 
     async def get_fundamentals(self, symbol: str) -> dict[str, Any]:
         """
-        Get fundamentals — tries yfinance first for ANY stock,
-        falls back to static data for well-known stocks.
+        Get fundamentals — yfinance only (Alpaca doesn't provide).
+        Falls back to static data for well-known stocks.
         """
         sym = symbol.upper()
         cache_key = f"fund:{sym}"
@@ -325,7 +516,6 @@ class DataService:
         chart = await self.get_chart(sym, period="1d")
         meta = chart.get("meta", {})
 
-        # Merge: yfinance data takes priority, then static fallback, then defaults
         static = _STATIC_FUNDAMENTALS.get(sym, {})
 
         result = {
@@ -391,9 +581,6 @@ class DataService:
         """
         Fetch news sentiment for a symbol.
         Returns a float from -1 (very negative) to +1 (very positive).
-
-        Tries yfinance news first, then Yahoo Finance search API,
-        then falls back to 0.0.
         """
         sym = symbol.upper()
         cache_key = f"news_sent:{sym}"
@@ -403,7 +590,6 @@ class DataService:
 
         headlines: list[str] = []
 
-        # Try yfinance news first
         if _HAS_YFINANCE:
             try:
                 yf_headlines = await self._fetch_yfinance_news(sym)
@@ -412,7 +598,6 @@ class DataService:
             except Exception as e:
                 logger.debug("yfinance news failed for %s: %s", sym, e)
 
-        # Fallback: Yahoo Finance search API
         if not headlines:
             try:
                 url = f"https://query2.finance.yahoo.com/v1/finance/search?q={sym}&newsCount=10&quotesCount=0"
@@ -471,7 +656,7 @@ class DataService:
     async def get_macro_data(self) -> dict[str, Any]:
         """
         Fetch macro-economic indicators (VIX, 10Y Treasury yield, etc.)
-        Uses yfinance first, falls back to defaults.
+        Uses yfinance for VIX/TNX indices.
         """
         cache_key = "macro:indicators"
         cached = await self._cache_get(cache_key)
@@ -487,7 +672,7 @@ class DataService:
             except Exception as e:
                 logger.warning("yfinance macro data fetch failed: %s", e)
 
-        await self._cache_set(cache_key, json.dumps(result), 300)  # 5 min cache
+        await self._cache_set(cache_key, json.dumps(result), 300)
         return result
 
     async def _fetch_macro_yfinance(self) -> dict:
@@ -496,8 +681,6 @@ class DataService:
 
         def _do_fetch():
             data = {}
-
-            # VIX
             try:
                 vix = yf.Ticker("^VIX")
                 vix_price = vix.fast_info.get("lastPrice")
@@ -506,7 +689,6 @@ class DataService:
             except Exception as e:
                 logger.debug("VIX fetch failed: %s", e)
 
-            # 10Y Treasury Yield
             try:
                 tnx = yf.Ticker("^TNX")
                 tnx_price = tnx.fast_info.get("lastPrice")
@@ -524,8 +706,7 @@ class DataService:
 
     async def get_options_data(self, symbol: str) -> dict[str, Any]:
         """
-        Fetch options chain data for a symbol.
-        Uses yfinance to get real options data.
+        Fetch options chain data. yfinance only (Alpaca has no options API).
         """
         sym = symbol.upper()
         cache_key = f"options:{sym}"
@@ -560,7 +741,6 @@ class DataService:
             if not expirations:
                 return {"has_chain": False}
 
-            # Get nearest expiration
             chain = ticker.option_chain(expirations[0])
             calls = chain.calls
             puts = chain.puts
@@ -570,7 +750,6 @@ class DataService:
             total_vol = call_vol + put_vol
             pc_ratio = round(put_vol / call_vol, 2) if call_vol > 0 else 1.0
 
-            # Average implied volatility from calls
             avg_iv = 0.0
             if not calls.empty and "impliedVolatility" in calls.columns:
                 avg_iv = round(float(calls["impliedVolatility"].mean()), 4)
@@ -589,11 +768,10 @@ class DataService:
 
     async def get_institutional_data(self, symbol: str) -> dict[str, Any]:
         """
-        Fetch institutional ownership data.
-        Uses yfinance .info for institutional ownership percentages.
+        Fetch institutional ownership data. yfinance only.
         """
         sym = symbol.upper()
-        cache_key = f"institution:{sym}"
+        cache_key = f"inst:{sym}"
         cached = await self._cache_get(cache_key)
         if cached:
             return json.loads(cached)
@@ -612,7 +790,7 @@ class DataService:
             except Exception as e:
                 logger.debug("yfinance institutional failed for %s: %s", sym, e)
 
-        await self._cache_set(cache_key, json.dumps(result), 3600)  # 1 hour cache
+        await self._cache_set(cache_key, json.dumps(result), 3600)
         return result
 
     async def _fetch_institutional_yfinance(self, sym: str) -> dict:
@@ -627,22 +805,18 @@ class DataService:
 
             result = {}
 
-            # Institutional ownership
             inst_pct = info.get("heldPercentInstitutions")
             if inst_pct is not None:
                 result["institutional_ownership"] = f"{float(inst_pct) * 100:.1f}%"
 
-            # Shares outstanding
             shares = info.get("sharesOutstanding")
             if shares:
                 result["shares_outstanding"] = _format_mktcap(shares).replace("$", "") + " shares"
 
-            # Float shares
             float_s = info.get("floatShares")
             if float_s:
                 result["float_shares"] = _format_mktcap(float_s).replace("$", "") + " shares"
 
-            # Insider ownership
             insider_pct = info.get("heldPercentInsiders")
             if insider_pct is not None:
                 result["insider_ownership"] = f"{float(insider_pct) * 100:.1f}%"
@@ -651,6 +825,48 @@ class DataService:
 
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, _do_fetch)
+
+    # ── Alpaca Asset Validation ─────────────────────────────────────────
+
+    async def validate_alpaca_asset(self, symbol: str) -> Optional[dict]:
+        """Check if a symbol is tradable on Alpaca. Returns asset info or None."""
+        if not _has_alpaca():
+            return None
+
+        url = f"{ALPACA_TRADE_BASE}/v2/assets/{symbol.upper()}"
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                r = await client.get(url, headers=_alpaca_headers())
+                if r.status_code == 200:
+                    return r.json()
+        except Exception as e:
+            logger.debug("Alpaca asset check failed for %s: %s", symbol, e)
+        return None
+
+    async def search_alpaca_assets(self, keyword: str, limit: int = 20) -> list[dict]:
+        """Search Alpaca assets by keyword."""
+        if not _has_alpaca():
+            return []
+
+        url = f"{ALPACA_TRADE_BASE}/v2/assets"
+        params = {"status": "active", "asset_class": "us_equity"}
+        try:
+            async with httpx.AsyncClient(timeout=30) as client:
+                r = await client.get(url, headers=_alpaca_headers(), params=params)
+                if r.status_code != 200:
+                    return []
+
+                assets = r.json()
+                keyword_lower = keyword.lower()
+                matches = [
+                    {"symbol": a["symbol"], "name": a.get("name", ""), "exchange": a.get("exchange", "")}
+                    for a in assets
+                    if keyword_lower in a.get("name", "").lower() or keyword_lower in a.get("symbol", "").lower()
+                ]
+                return matches[:limit]
+        except Exception as e:
+            logger.debug("Alpaca asset search failed: %s", e)
+        return []
 
     # ── Technicals Computation ──────────────────────────────────────────
 
@@ -716,9 +932,9 @@ class DataService:
 
     async def get_finnhub_quote(self, symbol: str) -> Optional[dict]:
         """Fetch quote from Finnhub (requires API key)."""
-        if not settings.FINNHUB_API_KEY:
+        if not settings.FINNHUB_KEY:
             return None
-        url = f"https://finnhub.io/api/v1/quote?symbol={symbol}&token={settings.FINNHUB_API_KEY}"
+        url = f"https://finnhub.io/api/v1/quote?symbol={symbol}&token={settings.FINNHUB_KEY}"
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 r = await client.get(url)
@@ -733,14 +949,12 @@ class DataService:
     # ── Cache helpers ───────────────────────────────────────────────────
 
     async def _cache_get(self, key: str) -> Optional[str]:
-        """Get from Redis cache, gracefully handle no Redis."""
         try:
             return await cache_get(key)
         except Exception:
             return None
 
     async def _cache_set(self, key: str, value: str, ttl: int) -> None:
-        """Set in Redis cache, gracefully handle no Redis."""
         try:
             await cache_set(key, value, ttl)
         except Exception:
@@ -800,5 +1014,7 @@ async def fetch_vix() -> float:
     return macro.get("vix", 20.0)
 
 async def fetch_alpaca_bars(symbol: str, timeframe: str = "1Day", limit: int = 100) -> list:
-    """Compat: fetch Alpaca bars."""
-    return []
+    """Compat: fetch Alpaca bars directly."""
+    ds = _get_ds()
+    chart = await ds.get_chart(symbol, period="3mo", interval="1d")
+    return chart.get("candles", [])

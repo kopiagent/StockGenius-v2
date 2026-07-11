@@ -165,9 +165,18 @@ async def run_compliance_agent(data: dict, scores: Any) -> dict:
     tech_conf = _dim_confidence_safe(scores, "technical")
     return {
         "flags": flags,
-        "disclaimer": "This analysis is for educational purposes only and does not constitute investment advice.",
+        "disclaimer": (
+            "This analysis is for informational and educational purposes only and does not constitute "
+            "investment advice, a recommendation, or an offer to buy or sell any securities. "
+            "StockGenius is not a registered investment advisor, broker-dealer, or financial planner "
+            "under any jurisdiction. AI-generated scores and narratives may contain errors or inaccuracies. "
+            "Past performance does not guarantee future results. All investments carry risk including "
+            "the potential loss of principal. Investors should consult a licensed financial advisor. "
+            "By using StockGenius, you acknowledge that investment decisions are made at your own risk."
+        ),
         "data_quality": "high" if tech_conf > 0.5 else "medium" if tech_conf > 0.3 else "low",
-        "model_disclosure": "Scores are computed deterministically. LLM provides narrative only.",
+        "model_disclosure": "Scores are computed deterministically from market data. LLM agents provide narrative interpretation only and do not alter scores.",
+        "company": "StockGenius · Kopi Ai Agent Pte Ltd (Singapore)",
     }
 
 

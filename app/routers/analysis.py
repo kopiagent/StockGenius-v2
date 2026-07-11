@@ -32,6 +32,17 @@ async def get_ai_analysis(symbol: str):
 
     try:
         ctx, report = await run_analysis_pipeline(sym)
+        # Add top-level disclaimer to every analysis response
+        if isinstance(report, dict):
+            report["disclaimer"] = (
+                "This analysis is for informational and educational purposes only and does not constitute "
+                "investment advice, a recommendation, or an offer to buy or sell any securities. "
+                "StockGenius is not a registered investment advisor, broker-dealer, or financial planner. "
+                "AI-generated scores may contain errors. Past performance does not guarantee future results. "
+                "All investments carry risk including loss of principal. Consult a licensed financial advisor. "
+                "By using StockGenius, you acknowledge investment decisions are at your own risk."
+            )
+            report["company"] = "StockGenius · Kopi Ai Agent Pte Ltd (Singapore)"
         # report is a plain dict from our pipeline — return as-is
         try:
             await cache_set(cache_key, report, settings.CACHE_TTL_ANALYSIS)

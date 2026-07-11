@@ -14,9 +14,14 @@ from app.models.schemas import AgentResult
 logger = logging.getLogger(__name__)
 
 REQUIRED_DISCLAIMERS = [
-    "This analysis is for informational purposes only and does not constitute investment advice.",
-    "Past performance does not guarantee future results.",
-    "Investors should conduct their own due diligence before making investment decisions.",
+    "This analysis is for informational and educational purposes only and does not constitute investment advice, a recommendation, or an offer to buy or sell any securities.",
+    "Past performance does not guarantee future results. All investments carry risk, including the potential loss of principal.",
+    "Investors should conduct their own due diligence and consult a licensed financial advisor before making investment decisions.",
+    "StockGenius is not a registered investment advisor, broker-dealer, or financial planner under any jurisdiction.",
+    "AI-generated scores and narratives are based on publicly available data and algorithmic models. They may contain errors, biases, or inaccuracies.",
+    "Market data may be delayed or inaccurate. Real-time quotes should be verified with your brokerage.",
+    "Options, leveraged ETFs, and short-selling involve additional risks and may not be suitable for all investors.",
+    "By using StockGenius, you acknowledge that any investment decisions are made at your own risk.",
 ]
 
 
